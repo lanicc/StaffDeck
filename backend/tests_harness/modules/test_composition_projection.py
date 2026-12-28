@@ -6,6 +6,7 @@ import re
 
 import pytest
 
+from app.config import get_settings
 from app.db.models import AgentResourceBinding, ChannelBinding, KnowledgeBase, Skill, Team, TeamMember, Tool
 from staffdeck_harness.composition.staff import DEFAULT_INTERACTIONS, SessionPolicy, StaffComposition
 from staffdeck_harness.contracts.errors import PermissionDenied
@@ -88,7 +89,9 @@ def test_disable_composition_projection(registry, settings):
     assert item is not None and item.enabled is True  # kernel modules ignore disabled_modules
 
 
-def test_provider_composition_projection_projects_agent(module, db):
+@pytest.mark.parametrize("lark_enabled", [False, True])
+def test_provider_composition_projection_projects_agent(module, db, monkeypatch, lark_enabled):
+    monkeypatch.setattr(get_settings(), "lark_cli_enabled", lark_enabled)
     provider = module(MODULE_ID).provider
     _bind_private_kb(db)
     # a tool bound to another agent must not leak into a1's composition
@@ -109,16 +112,27 @@ def test_provider_composition_projection_projects_agent(module, db):
     assert isinstance(staff.persona, str) and "Agent One" in staff.persona
     assert dict(staff.model_route) == {"default": "m1"}
     assert isinstance(staff.session_policy, SessionPolicy) and staff.session_policy.max_actions == 32
-    assert [(c.resource_type, c.resource_id, c.binding_id) for c in staff.capabilities] == [("knowledge_base", "kb1", "b_kb1")]
+    expected = [("knowledge_base", "kb1", "b_kb1")]
+    visible = {"knowledge_base": {"kb1"}, "skill": set()}
+    if lark_enabled:
+        expected.append(("tool", "lark_cli", None))
+        visible["tool"] = {"lark_cli"}
+    assert [(c.resource_type, c.resource_id, c.binding_id) for c in staff.capabilities] == expected
     cap = staff.capabilities[0]
     assert cap.ref.tenant_id == "t1" and cap.ref.attributes["binding_status"] == "active" and cap.ref.attributes["private_to_agent"] is True
     assert staff.capability_ids("knowledge_base") == {"kb1"}
-    assert staff.visible_resource_ids() == {"knowledge_base": {"kb1"}, "skill": set()}
+    assert staff.visible_resource_ids() == visible
     assert staff.sops == ()
     assert [(c.binding_id, c.channel, c.status) for c in staff.channels] == [("ch1", "feishu", "active")]
     assert staff.team is not None and staff.team.team_id == "team1" and staff.team.role == "member"
     assert staff.interactions == DEFAULT_INTERACTIONS
-    assert staff.ref == ResourceRef(type="agent", id="a1", tenant_id="t1", attributes={"owner_user_id": "u1", "is_overall": False, "published_to_gallery": False, "shared_user_ids": (), "status": "active"})
+    assert staff.ref == ResourceRef(
+        type="agent", id="a1", tenant_id="t1",
+        attributes={
+            "owner_user_id": "u1", "personal_twin": False, "is_overall": False,
+            "published_to_gallery": False, "shared_user_ids": (), "status": "active",
+        },
+    )
     assert dict(staff.metadata) == {"owner_user_id": "u1"}
 
     # projection is read-only and deterministic
@@ -126,14 +140,18 @@ def test_provider_composition_projection_projects_agent(module, db):
     assert again.capabilities == staff.capabilities and again.model_route == staff.model_route
 
 
-def test_provider_composition_projection_overall_and_missing_agent(module, db):
+@pytest.mark.parametrize("lark_enabled", [False, True])
+def test_provider_composition_projection_overall_and_missing_agent(module, db, monkeypatch, lark_enabled):
+    monkeypatch.setattr(get_settings(), "lark_cli_enabled", lark_enabled)
     provider = module(MODULE_ID).provider
     with pytest.raises(LookupError):
         provider.project(db, "t1", "nope")
     # tenant without an overall agent: synthetic overall composition, nothing bound
     staff = provider.project(db, "t1", None)
     assert staff.is_overall is True and staff.staff_id == "t1:overall" and staff.name == "overall"
-    assert staff.capabilities == () and staff.sops == () and staff.channels == () and staff.team is None
+    expected = [("tool", "lark_cli", None)] if lark_enabled else []
+    assert [(c.resource_type, c.resource_id, c.binding_id) for c in staff.capabilities] == expected
+    assert staff.sops == () and staff.channels == () and staff.team is None
     assert staff.ref.attributes == {"is_overall": True}
     assert dict(staff.model_route) == {"default": "m1"}
 

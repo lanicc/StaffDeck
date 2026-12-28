@@ -6,6 +6,7 @@ import re
 
 import pytest
 
+from app.config import get_settings
 from app.db.models import AgentResourceBinding, KnowledgeBase, Skill
 from staffdeck_harness.composition.compiler import DEFAULT_HOOKS, CompositionSnapshot
 from staffdeck_harness.composition.slots import sop_slots
@@ -168,9 +169,11 @@ def test_provider_composition_compiler_publish_validation(module):
     assert empty.grants == () and empty.sops == () and SHA256.match(empty.snapshot_id)
 
 
-def test_provider_composition_compiler_from_projection(registry, db):
+@pytest.mark.parametrize("lark_enabled", [False, True])
+def test_provider_composition_compiler_from_projection(registry, db, monkeypatch, lark_enabled):
     """End-to-end within the kernel: composition.projection -> composition.compiler on real rows."""
 
+    monkeypatch.setattr(get_settings(), "lark_cli_enabled", lark_enabled)
     project = registry.get("composition.projection").provider.project
     compile_ = registry.get(MODULE_ID).provider
     db.add(KnowledgeBase(id="kb1", tenant_id="t1", name="KB"))
@@ -184,7 +187,13 @@ def test_provider_composition_compiler_from_projection(registry, db):
     assert SHA256.match(snap.snapshot_id) and snap.generation == registry.generation
     assert snap.persona and "Agent One" in snap.persona
     assert dict(snap.model_route) == {"default": "m1"}
-    assert {(g.scope, g.operation, g.resource_id, g.binding_id) for g in snap.grants} == {("general", "knowledge.search/v1", "kb1", "b_kb1"), ("sop_specific", "knowledge.search/v1", "kb1", "b_kb1")}
+    expected = {
+        ("general", "knowledge.search/v1", "kb1", "b_kb1"),
+        ("sop_specific", "knowledge.search/v1", "kb1", "b_kb1"),
+    }
+    if lark_enabled:
+        expected.add(("general", "tool.invoke/v1", "lark_cli", None))
+    assert {(g.scope, g.operation, g.resource_id, g.binding_id) for g in snap.grants} == expected
     assert [p.skill_id for p in snap.sops] == ["sop1"]
     assert snap.sops[0].resolved_slots[0].resource_id == "kb1"
 
