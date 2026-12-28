@@ -1,0 +1,12 @@
+# Optional OSS_LOCAL grant. Keep the private policy outside the build context.
+services:
+  staffdeck:
+    environment:
+      STAFFDECK_MCP_PARENT_POLICY: /app/staffdeck-sop-grant.json
+    volumes:
+      - type: bind
+        source: ../staffdeck-mcp-policy.json
+        target: /app/staffdeck-sop-grant.json
+        read_only: true
+        bind:
+          create_host_path: false

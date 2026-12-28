@@ -629,6 +629,25 @@ class CapabilityHost:
                 raise PermissionDenied("related resource crossed tenant boundary")
             guard.require(self._resource_security_context(operation, related), descriptor.operation, related)
 
+    def _mcp_use_context(self) -> SecurityContext:
+        """Use the same host-selected SOP scope for discovery and the execution facade."""
+        from dataclasses import replace
+
+        ctx = self.security_context
+        sop, step = self.slot.active_sop_id, self.slot.active_node_id
+        if not (sop and step) or self.guard.name != "OSS_LOCAL":
+            return ctx
+        tools = {
+            g.resource_id: g.resource_digest for g in self.slot.snapshot.grants
+            if g.scope == "sop_specific" and g.resource_type == "tool"
+            and g.sop_id == sop and g.node_id == step and g.resource_digest
+        }
+        scope = {
+            "agent_id": self.slot.snapshot.staff_id, "sop_id": sop,
+            "step_id": step, "tools": tools,
+        }
+        return replace(ctx, attributes={**ctx.attributes, "mcp_sop_use": scope})
+
     def _resource_security_context(self, operation, resource):
         """Execution location is not authority provenance.
 
@@ -645,8 +664,9 @@ class CapabilityHost:
         ref = dict(plan.authorization_ref) if not staff_owned and plan and plan.authorization_ref else None
         # Clear inherited SOP context for Staff-owned resources, including async
         # resumption. Never retry a denied SOP delegation as a Staff permission.
-        return replace(self.security_context, sop_authorization_ref=ref,
-            attributes={**self.security_context.attributes,
+        ctx = self._mcp_use_context() if resource.type == "mcp_server" else self.security_context
+        return replace(ctx, sop_authorization_ref=ref,
+            attributes={**ctx.attributes,
                         'capability_authority': 'staff' if staff_owned else 'sop' if plan else 'staff'})
 
     def project_result(self, inv: ModuleInvocation, result: ModuleResult) -> ModuleResult:
@@ -677,7 +697,7 @@ class CapabilityHost:
         return FacadeDeps(
             db=self.db,
             guard=self.guard,
-            security_context=self.security_context,
+            security_context=self._mcp_use_context(),
             model_config=self.model_config,
             agent_row=self._local_agent(),
             trace=self.trace,

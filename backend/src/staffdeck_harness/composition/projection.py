@@ -177,7 +177,7 @@ def related_mcp_server_ref(
     db: Session, tenant_id: str, server: MCPServer, tool: Tool, tool_ref: ResourceRef,
     *, agent: AgentProfile | None, user_id: str | None,
 ) -> ResourceRef:
-    """Project a personally authorized parent connection for a specific child tool."""
+    """Project the parent connection and the live child through which it is used."""
     from dataclasses import replace
 
     from app.tools.mcp_oauth_store import OAuthOwnershipError, load_credentials
@@ -195,16 +195,35 @@ def related_mcp_server_ref(
             or server.tenant_id != tenant_id):
         return ref
     try:
-        credentials = load_credentials(db, tenant_id, user_id, server.id) or {}
+        credentials = load_credentials(db, tenant_id, user_id, server.id)
     except OAuthOwnershipError:
+        return ref
+    attributes = tool_ref.attributes
+    bound = attributes.get("binding_status") == "active" and (
+        attributes.get("private_to_agent") or attributes.get("open_gallery")
+    )
+    # A pending or revoked personal authorization must not fall back to shared
+    # credentials. Only project the relation here. The local PEP decides access.
+    if credentials is None:
+        leaf = (tool.config_json or {}).get("tool")
+        if (
+            bound and agent and agent.tenant_id == tenant_id and agent.status == "active"
+            and not agent.is_overall and tool.tool_type == "mcp"
+            and tool_ref.id == tool.id and tool_ref.tenant_id == tenant_id
+            and isinstance(leaf, str) and leaf and tool.name == f"{server.name}.{leaf}"
+        ):
+            return replace(ref, attributes={
+                **ref.attributes,
+                "mcp_sop_child": {
+                    "agent_id": agent.id, "user_id": user_id, "server_name": server.name,
+                    "tool_id": tool.id, "name": leaf,
+                },
+            })
         return ref
     if not (credentials.get("tokens") or {}).get("access_token"):
         return ref
 
-    attributes = tool_ref.attributes
-    if attributes.get("binding_status") == "active" and (
-        attributes.get("private_to_agent") or attributes.get("open_gallery")
-    ):
+    if bound:
         return replace(ref, attributes={
             **ref.attributes, "binding_status": "active", "private_to_agent": True,
             "via_tool_id": tool.id,

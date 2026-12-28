@@ -60,3 +60,66 @@ The two-account regression completes independent administrator and member
 OAuth flows against a local provider fixture, then invokes the tools and unlinks
 one account. For a new deployment, verify the browser-reachable callback origin
 and proxy log redaction.
+
+## Scoped MCP parent access for SOPs
+
+In `OSS_LOCAL`, a member may have access to a bound MCP tool while its parent
+connection remains unavailable. Operators can opt in to using an existing
+shared HTTP/SSE connection for one web member, one employee, one SOP and one
+tool per listed step. The default deployment grants no additional access.
+
+Review the shared connection and the data each tool can return first. The grant
+does not filter arguments or results. Enforce any application or record limits
+on the MCP service. The operator must already have configured authentication
+for the connection. Use personal OAuth instead if the provider requires it.
+
+The tool must be enabled and bound to the employee and the active SOP step.
+An existing parent binding or personal OAuth record (including pending and
+disconnected states) prevents this additional grant. Existing permissions,
+including administrator access, continue to apply. The grant only permits use
+through the specified step and gives no management permissions.
+
+### Enable and check
+
+Use the deployment's normal Compose project and data volume. Build and start the
+updated service first. Keep private files outside the checkout and Docker build
+context. Copy [the example](scripts/mcp_parent_grant.example.json) to
+`../staffdeck-mcp-grant.json` and replace its values with the saved IDs,
+server name and remote tool names. Use the SOP's `skill_id` and its step IDs.
+Omit digests from this input.
+
+From the checkout root, run the following after reviewing the grant. The script
+opens SQLite read-only and pins tool and server settings to their current
+digests. Pass `--db` to both script calls for a nondefault database location.
+
+```sh
+docker compose exec -T staffdeck python scripts/mcp_parent_policy.py \
+  < ../staffdeck-mcp-grant.json > ../staffdeck-mcp-policy.json.tmp &&
+  mv ../staffdeck-mcp-policy.json.tmp ../staffdeck-mcp-policy.json
+```
+
+Continue only if every step reports `pinned`. Ensure the container user (UID
+10001) can read the generated file and only trusted operators can modify it.
+The next command recreates the application container, briefly interrupting service.
+
+```sh
+docker compose -f compose.yaml -f compose.mcp.yaml up -d --no-build --no-deps --force-recreate staffdeck &&
+  docker compose exec -T staffdeck python scripts/mcp_parent_policy.py --verify
+```
+
+Expect `verified` for each step. This checks discovery and execution permissions
+locally without calling the remote service. Run a new SOP conversation with
+the intended account to check the remote response. Include both Compose files
+when recreating the service to keep the grant enabled.
+
+### Update or revoke
+
+The process reads `STAFFDECK_MCP_PARENT_POLICY` when its security profile starts.
+A missing or invalid policy grants nothing extra. Changing a tool or connection
+can invalidate its digest. Review changes before regenerating the policy and
+recreating the service. To remove the grant, recreate with the base file alone.
+No database restore is needed.
+
+```sh
+docker compose -f compose.yaml up -d --no-build --no-deps --force-recreate staffdeck
+```
