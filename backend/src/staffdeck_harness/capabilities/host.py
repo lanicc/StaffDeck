@@ -630,23 +630,28 @@ class CapabilityHost:
             guard.require(self._resource_security_context(operation, related), descriptor.operation, related)
 
     def _mcp_use_context(self) -> SecurityContext:
-        """Use the same host-selected SOP scope for discovery and the execution facade."""
+        """Limit inherited connection use to tools activated by this host."""
         from dataclasses import replace
 
         ctx = self.security_context
         sop, step = self.slot.active_sop_id, self.slot.active_node_id
-        if not (sop and step) or self.guard.name != "OSS_LOCAL":
+        if self.guard.name != "OSS_LOCAL":
             return ctx
-        tools = {
-            g.resource_id: g.resource_digest for g in self.slot.snapshot.grants
-            if g.scope == "sop_specific" and g.resource_type == "tool"
-            and g.sop_id == sop and g.node_id == step and g.resource_digest
-        }
-        scope = {
-            "agent_id": self.slot.snapshot.staff_id, "sop_id": sop,
-            "step_id": step, "tools": tools,
-        }
-        return replace(ctx, attributes={**ctx.attributes, "mcp_sop_use": scope})
+        # A general tool is usable in chat. During an SOP the shared connection
+        # is limited to the SOP's declared tools, even if others are general.
+        tool_ids = tuple(
+            g.resource_id for g in self.slot.snapshot.grants
+            if g.resource_type == "tool" and g.resource_digest and (
+                (not sop and g.scope == "general")
+                or (sop and step and g.scope == "sop_specific"
+                    and g.sop_id == sop and g.node_id in (None, step))
+            )
+        )
+        return replace(ctx, attributes={
+            **ctx.attributes,
+            "mcp_staff_id": self.slot.snapshot.staff_id,
+            "mcp_tool_ids": tool_ids,
+        })
 
     def _resource_security_context(self, operation, resource):
         """Execution location is not authority provenance.

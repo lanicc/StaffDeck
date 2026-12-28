@@ -202,21 +202,25 @@ def related_mcp_server_ref(
     bound = attributes.get("binding_status") == "active" and (
         attributes.get("private_to_agent") or attributes.get("open_gallery")
     )
-    # A pending or revoked personal authorization must not fall back to shared
-    # credentials. Only project the relation here. The local PEP decides access.
+    # Project only the live child relation. Do not grant the staff a standalone
+    # parent binding or fall back from pending or revoked personal OAuth.
     if credentials is None:
-        leaf = (tool.config_json or {}).get("tool")
+        config = tool.config_json or {}
+        leaf = config.get("tool") or config.get("tool_name")
         if (
-            bound and agent and agent.tenant_id == tenant_id and agent.status == "active"
-            and not agent.is_overall and tool.tool_type == "mcp"
+            bound
+            and agent and agent.tenant_id == tenant_id and agent.status == "active"
+            and not agent.is_overall
+            and tool.tool_type == "mcp" and tool_ref.type == "tool"
             and tool_ref.id == tool.id and tool_ref.tenant_id == tenant_id
-            and isinstance(leaf, str) and leaf and tool.name == f"{server.name}.{leaf}"
+            and server.name.casefold() == "mcphub"
+            and isinstance(leaf, str) and leaf.strip() and tool.name == f"{server.name}.{leaf}"
         ):
             return replace(ref, attributes={
                 **ref.attributes,
-                "mcp_sop_child": {
-                    "agent_id": agent.id, "user_id": user_id, "server_name": server.name,
-                    "tool_id": tool.id, "name": leaf,
+                "mcphub_child": {
+                    "agent_id": agent.id, "user_id": user_id,
+                    "server_id": server.id, "tool_id": tool.id,
                 },
             })
         return ref

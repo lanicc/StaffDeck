@@ -61,65 +61,25 @@ OAuth flows against a local provider fixture, then invokes the tools and unlinks
 one account. For a new deployment, verify the browser-reachable callback origin
 and proxy log redaction.
 
-## Scoped MCP parent access for SOPs
+## MCPHub access through bound tools
 
-In `OSS_LOCAL`, a member may have access to a bound MCP tool while its parent
-connection remains unavailable. Operators can opt in to using an existing
-shared HTTP/SSE connection for one web member, one employee, one SOP and one
-tool per listed step. The default deployment grants no additional access.
+In `OSS_LOCAL`, members who can use an employee can use its active remote
+MCPHub tools through the saved connection named `mcphub` (case-insensitive).
+Bind the tools to the employee as usual. No separate parent grant, policy file
+or Compose override is required.
 
-Review the shared connection and the data each tool can return first. The grant
-does not filter arguments or results. Enforce any application or record limits
-on the MCP service. The operator must already have configured authentication
-for the connection. Use personal OAuth instead if the provider requires it.
+Ordinary chat can use general tools. During an SOP the shared connection is
+available to tools declared for that SOP or its active step. The host checks
+the tool and its parent during discovery and dispatch. Removing a child binding
+revokes this inherited access. It grants no standalone access to the server,
+management rights, or access to unbound tools or other MCP servers.
 
-The tool must be enabled and bound to the employee and the active SOP step.
-An existing parent binding or personal OAuth record (including pending and
-disconnected states) prevents this additional grant. Existing permissions,
-including administrator access, continue to apply. The grant only permits use
-through the specified step and gives no management permissions.
+An explicit parent binding takes precedence, including restrictions. Personal
+OAuth credentials retain their existing behavior. Pending and disconnected
+accounts do not fall back to shared credentials. The remote service still
+enforces authentication and data access. Only bind tools whose shared
+connection and results are appropriate for everyone using the employee.
 
-### Enable and check
-
-Use the deployment's normal Compose project and data volume. Build and start the
-updated service first. Keep private files outside the checkout and Docker build
-context. Copy [the example](scripts/mcp_parent_grant.example.json) to
-`../staffdeck-mcp-grant.json` and replace its values with the saved IDs,
-server name and remote tool names. Use the SOP's `skill_id` and its step IDs.
-Omit digests from this input.
-
-From the checkout root, run the following after reviewing the grant. The script
-opens SQLite read-only and pins tool and server settings to their current
-digests. Pass `--db` to both script calls for a nondefault database location.
-
-```sh
-docker compose exec -T staffdeck python scripts/mcp_parent_policy.py \
-  < ../staffdeck-mcp-grant.json > ../staffdeck-mcp-policy.json.tmp &&
-  mv ../staffdeck-mcp-policy.json.tmp ../staffdeck-mcp-policy.json
-```
-
-Continue only if every step reports `pinned`. Ensure the container user (UID
-10001) can read the generated file and only trusted operators can modify it.
-The next command recreates the application container, briefly interrupting service.
-
-```sh
-docker compose -f compose.yaml -f compose.mcp.yaml up -d --no-build --no-deps --force-recreate staffdeck &&
-  docker compose exec -T staffdeck python scripts/mcp_parent_policy.py --verify
-```
-
-Expect `verified` for each step. This checks discovery and execution permissions
-locally without calling the remote service. Run a new SOP conversation with
-the intended account to check the remote response. Include both Compose files
-when recreating the service to keep the grant enabled.
-
-### Update or revoke
-
-The process reads `STAFFDECK_MCP_PARENT_POLICY` when its security profile starts.
-A missing or invalid policy grants nothing extra. Changing a tool or connection
-can invalidate its digest. Review changes before regenerating the policy and
-recreating the service. To remove the grant, recreate with the base file alone.
-No database restore is needed.
-
-```sh
-docker compose -f compose.yaml up -d --no-build --no-deps --force-recreate staffdeck
-```
+For an upgrade from the file-based grant, rebuild the application with the
+regular `compose.yaml` and omit the former override. Existing employee and SOP
+bindings are used directly. No database migration is needed.

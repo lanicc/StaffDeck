@@ -42,7 +42,6 @@ from staffdeck_harness.contracts.security import (
     SecurityProfile,
     WorkloadContextPort,
 )
-from staffdeck_harness.security.mcp_parent import McpParentPolicy
 
 _MANAGE_ACTIONS = {"manage", "edit", "delete", "share", "create"}
 _USE_ACTIONS = {"view", "use", "execute", "advance", "resume", "read", "download"}
@@ -54,9 +53,6 @@ def _attr(resource: ResourceRef, key: str, default: Any = None) -> Any:
 
 class LocalPep(PepPort):
     profile = "OSS_LOCAL"
-
-    def __init__(self) -> None:
-        self._mcp_parent_policy = McpParentPolicy.load()
 
     def authorize(self, ctx: SecurityContext, module: str, action: str, resource: ResourceRef) -> Decision:
         if ctx.tenant_id != resource.tenant_id:
@@ -173,8 +169,22 @@ class LocalPep(PepPort):
         decision = self._authorize_bound_resource(ctx, action, resource)
         if decision.allowed or action != "use":
             return decision
-        if self._mcp_parent_policy and self._mcp_parent_policy.allows(ctx, resource):
-            return Decision.allow("deployment grant for exact SOP tool", source=self.profile)
+        # The catalog checks the live binding and OAuth state. The host supplies
+        # the active tool IDs independently of any model-provided arguments.
+        child = _attr(resource, "mcphub_child")
+        if (
+            isinstance(child, dict)
+            and ctx.principal_type == "user" and ctx.tenant_role == "member"
+            and ctx.principal_id == child.get("user_id")
+            and ctx.actor_user_id in (None, ctx.principal_id)
+            and ctx.agent_id in (None, child.get("agent_id"))
+            and ctx.attributes.get("mcp_staff_id") == child.get("agent_id")
+            and child.get("tool_id") in ctx.attributes.get("mcp_tool_ids", ())
+            and child.get("server_id") == resource.id
+            and _attr(resource, "binding_status") is None
+            and _attr(resource, "enabled") is True
+        ):
+            return Decision.allow("MCPHub via bound tool", source=self.profile)
         return decision
 
     def _authorize_channel(self, ctx: SecurityContext, action: str, resource: ResourceRef) -> Decision:
