@@ -8,13 +8,22 @@ FROM nginx:stable-alpine AS edge
 COPY --from=build /app/edge-dist /usr/share/nginx/html
 
 FROM python:3.11-slim-bookworm AS app
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libstdc++6 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates libstdc++6 fontconfig fonts-noto-cjk graphviz \
+    && fc-cache -f \
+    && rm -rf /var/lib/apt/lists/*
+# The managed shell searches /usr/bin but not /usr/local/bin.
+RUN ln -s /usr/local/bin/python3 /usr/bin/python3 \
+    && python -m pip install --no-cache-dir --only-binary=:all: Pillow==13.0.0 openpyxl==3.1.5
 COPY --from=build /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
 COPY --from=build /app /app
 RUN pip install --no-cache-dir ./backend && python packaging/distribution/install_dependencies.py
 RUN useradd --uid 10001 --create-home staffdeck && mkdir /data && chown staffdeck:staffdeck /data
 USER staffdeck
+RUN env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
+    python3 packaging/distribution/check_docker_rendering.py
 ENV STAFFDECK_DISTRIBUTION_MANIFEST=/app/distribution/manifest.json STAFFDECK_INSTALL_ROOT=/app
 ENV ULTRARAG_DATA_DIR=/data ULTRARAG_HOST=0.0.0.0 ULTRARAG_PORT=5173 STAFFDECK_HEADLESS=true
 VOLUME ["/data"]

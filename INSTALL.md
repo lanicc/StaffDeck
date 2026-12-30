@@ -92,6 +92,21 @@ backend/.venv/bin/python launch.py
 docker compose up --build -d
 ```
 
+Docker 运行镜像预装简体中文字体、Graphviz、Pillow、python-docx 和 openpyxl。
+在任务工作区用 `python3` 运行制图脚本。用 Graphviz 时为图、节点和连线指定
+`fontname="Noto Sans CJK SC"`。用 Pillow 时加载字体集合中的简体中文字体：
+
+```python
+from PIL import ImageFont
+
+font = ImageFont.truetype(
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", size=40, index=2
+)
+```
+
+构建时会以 `staffdeck` 用户验证字形、绘图、Word 插图和 Excel 中文读写。
+更新已有部署时需重新构建镜像并重建容器。已生成的图片需重新绘制。
+
 默认仅绑定本机 5173，数据放在 `staffdeck-data` 命名卷。升级保留原卷和原密钥，
 不要使用 `docker compose down -v` 删除数据卷。桌面签名、公证及发布步骤见
 [Release 构建](packaging/RELEASE.md)。
