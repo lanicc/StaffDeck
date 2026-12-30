@@ -21,6 +21,9 @@ WORKDIR /app
 COPY --from=build /app /app
 RUN pip install --no-cache-dir ./backend && python packaging/distribution/install_dependencies.py
 RUN useradd --uid 10001 --create-home staffdeck && mkdir /data && chown staffdeck:staffdeck /data
+# Workspace commands run without HOME. Keep font caches out of task artifacts.
+RUN printf '%s\n' '<fontconfig><cachedir>/home/staffdeck/.cache/fontconfig</cachedir></fontconfig>' \
+    > /etc/fonts/conf.d/99-staffdeck-cache.conf
 USER staffdeck
 RUN env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
     python3 packaging/distribution/check_docker_rendering.py
